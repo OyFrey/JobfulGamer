@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobfulGamer: daily limits for the games you can't put down</title>
+<meta name="description" content="Pick a game, set how long you can play each day. When the time's up, JobfulGamer closes it and keeps it closed until morning. Free and open source, for Windows.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,300..800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --night: #141a2e;
+  --night-2: #1f2745;
+  --dusk: #3a3f6b;
+  --brick: #c2452d;
+  --brick-shade: #9c3421;
+  --mortar: #2b1913;
+  --signal: #f2c14e;
+  --morning: #dfe8f0;
+  --ink: #1a2133;
+  --soft: #a5aecb;
+  --measure: 34rem;
+  --gutter: clamp(1.25rem, 5vw, 4rem);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  font-family: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  font-optical-sizing: auto;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+  color: #e9ecf6;
+  background: var(--night);
+}
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--signal); outline-offset: 3px; border-radius: 4px; }
+
+.wrap { max-width: 72rem; margin: 0 auto; padding: 0 var(--gutter); }
+
+/* ---- header */
+.top { display: flex; align-items: center; justify-content: space-between; padding-top: 1.5rem; }
+.mark { display: flex; align-items: center; gap: .6rem; font-weight: 750; font-size: 1.15rem; text-decoration: none; letter-spacing: -.01em; }
+.mark img { width: 28px; height: 28px; }
+.top nav { display: flex; gap: 1.5rem; font-size: .95rem; color: var(--soft); }
+.top nav a { text-decoration: none; }
+.top nav a:hover { color: #fff; }
+
+/* ---- buttons */
+.btn {
+  display: inline-flex; align-items: center; gap: .6rem;
+  padding: .85rem 1.4rem; border-radius: 6px;
+  font: inherit; font-weight: 700; font-size: 1.05rem; text-decoration: none; cursor: pointer;
+  background: var(--brick); color: #fff; border: 0;
+  box-shadow: 0 3px 0 var(--brick-shade);
+  transition: transform .08s ease, box-shadow .08s ease;
+}
+.btn:hover { background: #cf4f36; }
+.btn:active { transform: translateY(3px); box-shadow: 0 0 0 var(--brick-shade); }
+.btn svg { width: 1.1em; height: 1.1em; }
+.btn-quiet { background: transparent; color: var(--soft); box-shadow: none; padding: .85rem .4rem; font-weight: 500; text-decoration: underline; text-underline-offset: .2em; }
+.btn-quiet:hover { background: transparent; color: #fff; }
+
+/* ---- hero */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: clamp(2rem, 5vw, 4.5rem); align-items: center; padding-block: clamp(3rem, 8vw, 6.5rem) clamp(4rem, 9vw, 7rem); }
+h1 {
+  font-size: clamp(2.7rem, 6.4vw, 5.4rem);
+  font-weight: 800; font-stretch: 75%;
+  line-height: .94; letter-spacing: -.02em;
+  margin: 0 0 1.5rem;
+}
+.lede { font-size: 1.2rem; color: #c9cfe3; max-width: var(--measure); margin: 0 0 2rem; }
+.cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
+.fine { font-size: .9rem; color: var(--soft); margin: 1rem 0 0; }
+
+/* the game screen and the wall */
+.screen {
+  position: relative; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden;
+  background:
+    radial-gradient(120% 70% at 50% 100%, #4b4f80 0%, transparent 60%),
+    linear-gradient(#232a4d 0%, var(--dusk) 58%, #2a2440 58.2%, #1b1828 100%);
+  box-shadow: 0 0 0 1px #2e3658, 0 30px 60px -20px rgba(0, 0, 0, .6);
+}
+.screen::before { /* far hills */
+  content: ""; position: absolute; left: -5%; right: -5%; bottom: 42%; height: 18%;
+  background: #262b4d; clip-path: polygon(0 100%, 0 60%, 12% 30%, 25% 55%, 38% 20%, 52% 50%, 66% 15%, 80% 45%, 92% 25%, 100% 50%, 100% 100%);
+}
+.hud { position: absolute; inset: 0; font-weight: 650; color: rgba(255, 255, 255, .85); font-size: clamp(.62rem, 1.2vw, .8rem); }
+.hud .clock { position: absolute; top: 4%; right: 3.5%; text-align: right; line-height: 1.15; }
+.hud .clock b { display: block; font-size: 1.9em; font-variant-numeric: tabular-nums; font-weight: 750; }
+.hud .clock.low b { color: var(--signal); }
+.hud .hp { position: absolute; left: 3.5%; bottom: 5%; width: 26%; }
+.hud .hp i { display: block; height: 7px; margin-top: .3em; background: linear-gradient(90deg, #6fd08c 72%, rgba(255,255,255,.15) 72%); border-radius: 2px; }
+.hud .ammo { position: absolute; right: 3.5%; bottom: 5%; font-size: 1.5em; font-variant-numeric: tabular-nums; }
+.crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); }
+.crosshair::before, .crosshair::after { content: ""; position: absolute; background: rgba(255,255,255,.8); }
+.crosshair::before { left: 50%; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); }
+.crosshair::after { top: 50%; left: 0; right: 0; height: 2px; transform: translateY(-50%); }
+.banner {
+  position: absolute; left: 50%; top: 9%; transform: translate(-50%, -8px);
+  max-width: 82%; padding: .7em 1.1em; border-radius: 4px;
+  background: rgba(24, 24, 28, .93); color: #fff; font-weight: 600; font-size: clamp(.72rem, 1.45vw, .98rem); text-align: center;
+  opacity: 0; transition: opacity .25s ease, transform .25s ease; z-index: 3;
+}
+.banner.on { opacity: 1; transform: translate(-50%, 0); }
+.wall { position: absolute; inset: 0; display: grid; grid-template-rows: repeat(8, 1fr); z-index: 2; pointer-events: none; }
+.wall .row { display: flex; margin: 0 -6%; }
+.wall .row:nth-child(even) { margin-left: -12%; }
+.wall .b {
+  flex: 1; margin: 0 2px 3px 0; border-radius: 2px;
+  background: linear-gradient(180deg, #cc5035, var(--brick) 60%, #ad3c27);
+  box-shadow: inset 0 -2px 0 rgba(0,0,0,.18);
+  transform: translateY(-140vh);
+}
+.wall.up .b { transition: transform .5s cubic-bezier(.3, 1.35, .5, 1); transform: none; }
+.wall { background: transparent; transition: background .2s .1s; }
+.wall.up { background: var(--mortar); transition-delay: 1.9s; }
+.wall-note {
+  position: absolute; inset: auto 0 0 0; top: 50%; transform: translateY(-50%); z-index: 4;
+  text-align: center; font-weight: 800; font-stretch: 75%; color: #fff;
+  font-size: clamp(1.5rem, 4.2vw, 2.6rem); line-height: 1; text-shadow: 0 2px 0 rgba(0,0,0,.35);
+  opacity: 0; transition: opacity .4s ease;
+}
+.wall-note small { display: block; margin-top: .45em; font-size: .42em; font-weight: 600; font-stretch: 100%; text-shadow: none; opacity: .9; }
+.wall-note.on { opacity: 1; }
+.replay { margin-top: .8rem; font-size: .9rem; color: var(--soft); background: none; border: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; padding: .3rem 0; }
+.replay:hover { color: #fff; }
+.replay[hidden] { display: none; }
+
+/* ---- sections */
+section { padding-block: clamp(4rem, 9vw, 7rem); }
+h2 { font-size: clamp(2rem, 4.4vw, 3.3rem); font-weight: 800; font-stretch: 75%; line-height: 1; letter-spacing: -.015em; margin: 0 0 1.25rem; }
+h3 { font-size: 1.3rem; font-weight: 750; margin: 0 0 .4rem; line-height: 1.2; }
+.intro { max-width: var(--measure); color: #c9cfe3; margin: 0 0 3rem; font-size: 1.15rem; }
+
+.how { background: var(--night-2); }
+.steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; counter-reset: step; }
+.steps li { counter-increment: step; }
+.steps li::before {
+  content: counter(step); display: block; margin-bottom: .9rem;
+  font-size: 3.6rem; font-weight: 800; font-stretch: 75%; line-height: .8; color: var(--brick);
+}
+.steps p { margin: 0; color: #c9cfe3; max-width: 22rem; }
+
+.tokens { background: linear-gradient(var(--night-2), #2c3560); }
+.ledger { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 4rem; max-width: 56rem; }
+.ledger h3 { color: var(--soft); font-weight: 600; font-size: 1rem; margin-bottom: .8rem; }
+.ledger dl { margin: 0; }
+.ledger .line { display: grid; grid-template-columns: 4.5rem 1fr; gap: 1rem; align-items: baseline; padding: .9rem 0; border-top: 1px solid rgba(255,255,255,.12); }
+.ledger dt { font-size: 1.9rem; font-weight: 800; font-stretch: 75%; font-variant-numeric: tabular-nums; line-height: 1; }
+.ledger .earn dt { color: #7ed69a; }
+.ledger .spend dt { color: var(--signal); }
+.ledger dd { margin: 0; color: #dde2f0; }
+.never { margin: 2.5rem 0 0; font-size: 1.15rem; font-weight: 650; }
+
+.honest { background: #44507f; }
+.honest .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3rem; align-items: start; }
+.honest p { max-width: var(--measure); margin: 0 0 1rem; color: #e4e8f4; }
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { padding: .85rem 0 .85rem 2rem; border-top: 1px solid rgba(255,255,255,.18); position: relative; }
+.checks li::before { content: ""; position: absolute; left: 0; top: 1.15rem; width: 1rem; height: .55rem; background: var(--brick); border-radius: 1px; box-shadow: .55rem -.65rem 0 #d9654b; }
+
+/* morning */
+.faq { background: var(--morning); color: var(--ink); }
+.faq .intro { color: #4a5670; }
+details { border-top: 1px solid #b9c6d4; max-width: 46rem; }
+details:last-of-type { border-bottom: 1px solid #b9c6d4; }
+summary { cursor: pointer; list-style: none; padding: 1.1rem 2.5rem 1.1rem 0; font-weight: 700; font-size: 1.15rem; position: relative; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; position: absolute; right: .4rem; top: .85rem; font-size: 1.5rem; font-weight: 400; color: var(--brick); transition: transform .2s ease; }
+details[open] summary::after { transform: rotate(45deg); }
+details p { margin: 0 0 1.2rem; max-width: 40rem; color: #39445c; }
+
+.end { background: #f4f8fb; color: var(--ink); padding-bottom: 3rem; }
+.end h2 { font-size: clamp(3rem, 9vw, 7rem); margin-bottom: 1.5rem; }
+.end p { color: #4a5670; max-width: var(--measure); margin: 0 0 2rem; font-size: 1.15rem; }
+.end .fine { color: #5d6a85; }
+footer { margin-top: 5rem; padding-top: 1.5rem; border-top: 1px solid #cdd7e1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; font-size: .9rem; color: #5d6a85; }
+
+@media (max-width: 860px) {
+  .hero, .honest .cols { grid-template-columns: 1fr; }
+  .steps { grid-template-columns: 1fr; gap: 2rem; }
+  .ledger { grid-template-columns: 1fr; }
+  .top nav { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .wall.up .b, .banner, .wall-note, .wall { transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<header class="wrap top">
+  <a class="mark" href="#"><img src="icon.svg" alt="">JobfulGamer</a>
+  <nav aria-label="Page">
+    <a href="#how">How it works</a>
+    <a href="#tokens">Tokens</a>
+    <a href="#faq">Questions</a>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div>
+      <h1>Daily limits for the games you can't put down.</h1>
+      <p class="lede">Pick a game and set how long you can play it each day. When the time's up, JobfulGamer closes it and keeps it closed until morning.</p>
+      <div class="cta-row">
+        <a class="btn" href="https://github.com/OyFrey/JobfulGamer/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+          Download for Windows
+        </a>
+        <a class="btn btn-quiet" href="https://github.com/OyFrey/JobfulGamer">Read the code</a>
+      </div>
+      <p class="fine">Free and open source. For Windows 10 and 11.</p>
+    </div>
+
+    <div>
+      <div class="screen" id="screen" role="img" aria-label="A game screen. The time left counts down, warnings appear, then a brick wall covers the screen with the words: GG. Back to work. Opens again at 6 AM.">
+        <div class="hud" aria-hidden="true">
+          <div class="clock" id="clock">Time left today<b id="clockTime">0:31:00</b></div>
+          <span class="crosshair"></span>
+          <div class="hp">HP<i></i></div>
+          <div class="ammo">30 / 90</div>
+        </div>
+        <div class="banner" id="banner" aria-hidden="true"></div>
+        <div class="wall" id="wall" aria-hidden="true"></div>
+        <div class="wall-note" id="wallNote" aria-hidden="true">GG. Back to work.<small>Opens again at 6 AM</small></div>
+      </div>
+      <button class="replay" id="replay" type="button" hidden>Watch it again</button>
+    </div>
+  </div>
+
+  <section class="how" id="how">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <p class="intro">Set it up once, while you're calm. It holds the line later, when you're not.</p>
+      <ol class="steps">
+        <li>
+          <h3>Pick the game</h3>
+          <p>Choose it from the apps that are open, or find its .exe. Steam, Epic, Riot or anything else that runs on Windows.</p>
+        </li>
+        <li>
+          <h3>Set today's time</h3>
+          <p>Each game gets its own daily limit. Lowering it works right away. Raising it waits until tomorrow, so you can't bargain mid-match.</p>
+        </li>
+        <li>
+          <h3>Play until the wall</h3>
+          <p>Warnings come at 30, 10, 5 and 1 minutes left, on every screen and read out loud. Then the game closes and won't open again until the morning reset.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="tokens" id="tokens">
+    <div class="wrap">
+      <h2>Tokens, for days you win</h2>
+      <p class="intro">Every day the wall doesn't have to stop you, you earn tokens. Spend them on a little more time, or on a faster way out.</p>
+      <div class="ledger">
+        <div class="earn">
+          <h3>Earn</h3>
+          <dl>
+            <div class="line"><dt>+1</dt><dd>for each day you stop before the wall does</dd></div>
+            <div class="line"><dt>+5</dt><dd>for every 7 days in a row</dd></div>
+          </dl>
+        </div>
+        <div class="spend">
+          <h3>Spend</h3>
+          <dl>
+            <div class="line"><dt>5</dt><dd>for 15 more minutes of one game, once a day</dd></div>
+            <div class="line"><dt>50</dt><dd>to take a game off the wall in 24 hours instead of 72</dd></div>
+          </dl>
+        </div>
+      </div>
+      <p class="never">Tokens are only earned. They're never for sale.</p>
+    </div>
+  </section>
+
+  <section class="honest">
+    <div class="wrap cols">
+      <div>
+        <h2>A wall, not a prison</h2>
+        <p>Anyone with admin rights can remove JobfulGamer from their own PC. It doesn't pretend otherwise.</p>
+        <p>What it does is make quitting take longer than the urge lasts. Asking to remove it starts a 72-hour wait, and every limit still counts while you wait. By the time it's gone, you usually don't want it gone.</p>
+      </div>
+      <ul class="checks">
+        <li>Changing the PC clock doesn't add time. It checks the time online.</li>
+        <li>Renaming the game's .exe doesn't help. It can watch the game's whole folder.</li>
+        <li>Stopping it in Task Manager doesn't stick. Windows starts it again within a second.</li>
+        <li>If a game refuses to close, its internet is cut until the reset.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="faq" id="faq">
+    <div class="wrap">
+      <h2>Questions</h2>
+      <p class="intro">The short answers.</p>
+      <details>
+        <summary>Is it really free?</summary>
+        <p>Yes. The whole wall is free and open source under GPL-3.0, with no limit on how many games you put behind it. A paid plan may come later with extras, like a friend who hears when you hit the wall. The wall itself stays free.</p>
+      </details>
+      <details>
+        <summary>Windows says the app is unrecognized. Is it safe?</summary>
+        <p>New apps get that warning until they're signed with a certificate, which JobfulGamer doesn't have yet. Select More info, then Run anyway. Every line of the code is public, so you can check what it does.</p>
+      </details>
+      <details>
+        <summary>Does it send my data anywhere?</summary>
+        <p>No. Your games, limits and play time stay on your PC. The only thing it asks the internet for is the current time.</p>
+      </details>
+      <details>
+        <summary>Can I set different limits for different games?</summary>
+        <p>Yes. Every game has its own daily limit and its own time left.</p>
+      </details>
+      <details>
+        <summary>When does the day reset?</summary>
+        <p>At 6 AM, so a late-night session still counts as the same day.</p>
+      </details>
+      <details>
+        <summary>How do I uninstall it?</summary>
+        <p>From Installed apps in Windows Settings, or from the link in the JobfulGamer window. It removes itself after the 72-hour wait, and you can cancel any time before that.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="end">
+    <div class="wrap">
+      <h2>GG. Back to work.</h2>
+      <p>Keep playing the games you love. Just not all day.</p>
+      <a class="btn" href="https://github.com/OyFrey/JobfulGamer/releases/latest">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+        Download for Windows
+      </a>
+      <p class="fine">Free and open source. For Windows 10 and 11.</p>
+      <footer>
+        <span>JobfulGamer, made by a gamer who needed it.</span>
+        <a href="https://github.com/OyFrey/JobfulGamer/blob/main/LICENSE">GPL-3.0 licence</a>
+      </footer>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  var wall = document.getElementById('wall'), banner = document.getElementById('banner'),
+      note = document.getElementById('wallNote'), clock = document.getElementById('clock'),
+      clockTime = document.getElementById('clockTime'), replay = document.getElementById('replay');
+  var rows = 8, perRow = 7, timers = [], raf = 0;
+
+  for (var r = 0; r < rows; r++) {
+    var row = document.createElement('div'); row.className = 'row';
+    for (var i = 0; i < perRow; i++) {
+      var b = document.createElement('span'); b.className = 'b';
+      b.style.transitionDelay = ((rows - 1 - r) * 0.17 + i * 0.03) + 's';   // bottom rows land first
+      row.appendChild(b);
+    }
+    wall.appendChild(row);
+  }
+
+  function fmt(s) { var m = Math.floor(s / 60), x = s % 60; return '0:' + (m < 10 ? '0' : '') + m + ':' + (x < 10 ? '0' : '') + x; }
+  function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
+  function say(text) { banner.classList.remove('on'); later(120, function () { banner.textContent = text; banner.classList.add('on'); }); }
+
+  function end() {
+    clockTime.textContent = '0:00:00'; clock.classList.add('low');
+    banner.classList.remove('on');
+    wall.classList.add('up'); note.classList.add('on');
+  }
+
+  function play() {
+    timers.forEach(clearTimeout); timers = []; cancelAnimationFrame(raf);
+    wall.classList.remove('up'); note.classList.remove('on'); banner.classList.remove('on'); clock.classList.remove('low');
+    replay.hidden = true;
+    var start = 31 * 60, t0 = performance.now(), dur = 4200;
+    (function tick(now) {
+      var p = Math.min(1, (now - t0) / dur), left = Math.round(start * (1 - p));
+      clockTime.textContent = fmt(left);
+      if (left <= 10 * 60) clock.classList.add('low');
+      if (p < 1) raf = requestAnimationFrame(tick);
+    })(t0);
+    later(150, function () { say('30 minutes left in your game.'); });
+    later(1900, function () { say("10 minutes left. Don't start another match."); });
+    later(3300, function () { say('1 minute left.'); });
+    later(4300, function () { say("You're done for today. It opens again after 6 AM."); });
+    later(5600, end);
+    later(8400, function () { replay.hidden = false; });
+  }
+
+  replay.addEventListener('click', play);
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { end(); replay.hidden = true; }
+  else play();
+})();
+</script>
+</body>
+</html>
