@@ -9,6 +9,7 @@
 //   --notify "text"           shows and speaks a message on every screen
 //   --blocked GAME.exe        Windows runs this instead of a walled app once its time is used up
 //   --install RESULT PARENT   installs or updates (run elevated by the setup window)
+//   --guard [PID]             brings a stopped or deleted service back (run by the guard task and by the wall)
 //   --uninstall               opens the window and asks to remove JobfulGamer (the 72-hour wait)
 using System;
 using System.IO;
@@ -19,7 +20,7 @@ using System.Threading;
 
 static class Program
 {
-    public const string ServicePipe = "JobfulGamer";
+    public const string ServicePipe = Setup.Name;
     public const string TestPipe = "JobfulGamer-test";
 
     [STAThread]
@@ -34,6 +35,12 @@ static class Program
         if (mode == "--window") { Ui.RunWindow(arg1 ?? ServicePipe, false); return 0; }
         if (mode == "--uninstall") { Ui.RunWindow(ServicePipe, true); return 0; }       // from Windows' Installed apps
         if (mode == "--install") return Setup.Install(arg1 ?? "", args.Length > 2 ? args[2] : "");   // elevated, from the setup window
+        if (mode == "--guard")
+        {
+            int pid = 0;
+            int.TryParse(arg1, out pid);
+            return Repair.Guard(pid);
+        }
         if (mode == "--shot" && args.Length > 2) { Ui.Shot(arg1, args[2], args.Length > 3 ? args[3] : "main"); return 0; }
         if (mode == "--ask" && args.Length > 2)
         {
@@ -63,7 +70,7 @@ static class Program
         }
         catch { }
         bool first;
-        using (new Mutex(true, "JobfulGamerBlocked", out first))
+        using (new Mutex(true, Setup.Name + "Blocked", out first))
             if (first) Notifier.Show("You're done with " + name + " for today. It opens again after the morning reset.");
     }
 }

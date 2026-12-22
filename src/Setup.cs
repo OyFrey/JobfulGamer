@@ -12,9 +12,14 @@ using Microsoft.Win32;
 
 static class Setup
 {
+#if TESTCOPY
+    public const string Name = "JobfulGamerTest";   // build.cmd test: a second copy that shares nothing with the real one
+#else
     public const string Name = "JobfulGamer";
-    public const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\JobfulGamer";
-    const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+#endif
+    public const string GuardTask = Name + "Guard";
+    public const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Name;
+    public const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 
     public static string Version
     {
@@ -30,11 +35,17 @@ static class Setup
         get { return string.Equals(Path.GetFullPath(Application.ExecutablePath), Exe, StringComparison.OrdinalIgnoreCase); }
     }
 
-    static bool ServiceExists(string name)
+    public static bool ServiceExists(string name)
     {
         foreach (ServiceController s in ServiceController.GetServices())
             using (s) if (string.Equals(s.ServiceName, name, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
+    }
+
+    public static bool ServiceRunning()
+    {
+        try { using (var sc = new ServiceController(Name)) return sc.Status == ServiceControllerStatus.Running; }
+        catch (InvalidOperationException) { return false; }
     }
 
     public static string InstalledVersion
@@ -46,12 +57,56 @@ static class Setup
         }
     }
 
+    // ---- what Windows has to know about. Setup writes these, and the self-repair writes them again if they disappear.
+    public static void RegisterService()
+    {
+        if (!ServiceExists(Name))
+            Run("sc.exe", "create " + Name + " binPath= \"\\\"" + Exe + "\\\"\" start= auto DisplayName= " + Name);
+        Run("sc.exe", "description " + Name + " \"Keeps the games you chose to their daily time limit.\"");
+        Run("sc.exe", "config " + Name + " start= auto");
+        // if it is killed, Windows starts it again after one second, every time
+        Run("sc.exe", "failure " + Name + " reset= 0 actions= restart/1000/restart/1000/restart/1000");
+        Run("sc.exe", "failureflag " + Name + " 1");
+    }
+
+    // second layer: every minute, bring the service back if it was stopped, disabled or deleted
+    public static void RegisterGuard()
+    {
+        Run("schtasks.exe", "/create /f /tn " + GuardTask + " /sc minute /mo 1 /ru SYSTEM /rl HIGHEST /tr \"\\\"" + Exe + "\\\" --guard\"");
+        Run("schtasks.exe", "/change /tn " + GuardTask + " /enable");
+    }
+
+    public static void RegisterTray()
+    {
+        using (RegistryKey k = Registry.LocalMachine.CreateSubKey(RunKey)) k.SetValue(Name, "\"" + Exe + "\" --tray");
+    }
+
+    public static void RegisterApp()
+    {
+        using (RegistryKey k = Registry.LocalMachine.CreateSubKey(UninstallKey))
+        {
+            k.SetValue("DisplayName", Name);
+            k.SetValue("DisplayVersion", Version);
+            k.SetValue("Publisher", Name);
+            k.SetValue("DisplayIcon", Exe);
+            k.SetValue("InstallLocation", Dir);
+            k.SetValue("UninstallString", "\"" + Exe + "\" --uninstall");
+            k.SetValue("URLInfoAbout", "https://github.com/OyFrey/JobfulGamer");
+            k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+            k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            k.SetValue("EstimatedSize", (int)(new FileInfo(Exe).Length / 1024) + 1, RegistryValueKind.DWord);
+        }
+    }
+
     // ---- the elevated part
     public static int Install(string resultFile, string parentPid)
     {
         var log = new System.Text.StringBuilder();
+        Mutex only = null;
         try
         {
+            only = Repair.Lock(60000);
+            if (only == null) throw new InvalidOperationException("JobfulGamer is busy repairing or removing itself. Try again in a minute.");
             int parent = 0;
             int.TryParse(parentPid, out parent);
             Directory.CreateDirectory(Dir);
@@ -59,8 +114,8 @@ static class Setup
             // stop the running copy so its file can be replaced; disabled first so Windows doesn't restart it
             if (ServiceExists(Name))
             {
-                Run("schtasks.exe", "/change /tn JobfulGamerGuard /disable");
-                Run("sc.exe", "config JobfulGamer start= disabled");
+                Run("schtasks.exe", "/change /tn " + GuardTask + " /disable");
+                Run("sc.exe", "config " + Name + " start= disabled");
             }
             KillAll(Name, parent);
 
@@ -73,39 +128,21 @@ static class Setup
                     catch (IOException) { if (i == 10) throw; Thread.Sleep(500); }   // the old copy may still be closing
             }
             string config = Path.Combine(Dir, "config.txt");
-            if (!File.Exists(config)) File.WriteAllText(config, new Settings().ToText());
-
-            if (!ServiceExists(Name))
-                Run("sc.exe", "create JobfulGamer binPath= \"\\\"" + Exe + "\\\"\" start= auto DisplayName= JobfulGamer");
-            Run("sc.exe", "description JobfulGamer \"Keeps the games you chose to their daily time limit.\"");
-            Run("sc.exe", "config JobfulGamer start= auto");
-            // if it is killed, Windows starts it again after one second, every time
-            Run("sc.exe", "failure JobfulGamer reset= 0 actions= restart/1000/restart/1000/restart/1000");
-            Run("sc.exe", "failureflag JobfulGamer 1");
-            // second layer: every minute, switch the service back on if it was disabled
-            Run("schtasks.exe", "/create /f /tn JobfulGamerGuard /sc minute /mo 1 /ru SYSTEM /rl HIGHEST /tr \"cmd.exe /c sc config JobfulGamer start= auto & sc start JobfulGamer\"");
-            Run("schtasks.exe", "/change /tn JobfulGamerGuard /enable");
-
-            using (RegistryKey k = Registry.LocalMachine.CreateSubKey(RunKey)) k.SetValue(Name, "\"" + Exe + "\" --tray");
-            using (RegistryKey k = Registry.LocalMachine.CreateSubKey(UninstallKey))
+            if (!File.Exists(config))
             {
-                k.SetValue("DisplayName", Name);
-                k.SetValue("DisplayVersion", Version);
-                k.SetValue("Publisher", Name);
-                k.SetValue("DisplayIcon", Exe);
-                k.SetValue("InstallLocation", Dir);
-                k.SetValue("UninstallString", "\"" + Exe + "\" --uninstall");
-                k.SetValue("URLInfoAbout", "https://github.com/OyFrey/JobfulGamer");
-                k.SetValue("NoModify", 1, RegistryValueKind.DWord);
-                k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                k.SetValue("EstimatedSize", (int)(new FileInfo(Exe).Length / 1024) + 1, RegistryValueKind.DWord);
+                string copy = null;   // after a forced removal, the copy in the registry still has the apps and limits
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\" + Name)) if (k != null) copy = k.GetValue("Config") as string;
+                File.WriteAllText(config, string.IsNullOrEmpty(copy) ? new Settings().ToText() : copy);
             }
 
-            using (var sc = new ServiceController(Name))
+            RegisterTray();
+            RegisterApp();
+            for (int i = 0; !Repair.RestoreService(); i++)
             {
-                if (sc.Status != ServiceControllerStatus.Running) sc.Start();
-                sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
+                if (i == 20) throw new InvalidOperationException("Windows hasn't finished removing the old copy. Restart the PC and run this again.");
+                Thread.Sleep(1000);
             }
+            RegisterGuard();
             log.Append("OK ").Append(Version);
             Write(resultFile, log.ToString());
             return 0;
@@ -116,6 +153,7 @@ static class Setup
             Write(resultFile, log.ToString());
             return 1;
         }
+        finally { if (only != null) Repair.Unlock(only); }
     }
 
     // GameWall was this app's working name. Keep its apps, time and tokens, then remove it.
@@ -170,7 +208,17 @@ static class Setup
                     try { p.Kill(); p.WaitForExit(5000); } catch { }
     }
 
-    static void Run(string exe, string args)
+    // only the wall itself (and any other helper); the tray and window belong to the person's own session
+    public static void KillService()
+    {
+        int me = Process.GetCurrentProcess().Id;
+        foreach (Process p in Process.GetProcessesByName(Name))
+            using (p)
+                if (p.Id != me && p.SessionId == 0)
+                    try { p.Kill(); p.WaitForExit(5000); } catch { }
+    }
+
+    public static void Run(string exe, string args)
     {
         var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, exe), args);
         psi.UseShellExecute = false; psi.CreateNoWindow = true;

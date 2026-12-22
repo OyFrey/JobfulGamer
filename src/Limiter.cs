@@ -18,7 +18,7 @@ class WallService : ServiceBase
 {
     public WallService()
     {
-        ServiceName = "JobfulGamer";
+        ServiceName = Setup.Name;
         CanStop = false;              // no Stop button in Windows
         CanPauseAndContinue = false;
     }
@@ -46,9 +46,15 @@ class AppRun
 
 class Limiter
 {
-    const string RegPath = @"SOFTWARE\JobfulGamer";
+    const string RegPath = @"SOFTWARE\" + Setup.Name;
     const string IfeoPath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
     public const int BonusCost = 5, BonusMinutes = 15, RemoveCost = 50, RemoveFastHours = 24, StreakEvery = 7, StreakBonus = 5;
+
+#if TESTCOPY
+    const int SelfCheckEvery = 5;    // seconds
+#else
+    const int SelfCheckEvery = 30;
+#endif
 
     readonly string dir, pipeName;
     readonly bool service;
@@ -62,6 +68,9 @@ class Limiter
     int tokens, streak;
     string awardedDay = "", lastKey;
     double now;
+    byte[] exeCopy;        // this program, kept in memory so a deleted file can be put back
+    double lastRepairMsg = -9999;
+    Mutex removing;        // kept here so the lock lasts until the process ends
 
     public Limiter(string dir, bool service, string pipeName) { this.dir = dir; this.service = service; this.pipeName = pipeName; }
 
@@ -78,13 +87,18 @@ class Limiter
         LoadDays();
         LoadState();
         if (service) { try { Process.EnterDebugMode(); } catch { } ClearStaleLaunchBlocks(); }
+        if (service)
+        {
+            try { exeCopy = File.ReadAllBytes(Application.ExecutablePath); } catch (Exception e) { Log("no spare copy of the program: " + e.Message); }
+            SaveMissingData();
+        }
         Log("started, " + cfg.Apps.Count + " app(s) on the wall");
         var server = new Thread(ServePipe);
         server.IsBackground = true;
         server.Start();
 
         var sw = Stopwatch.StartNew();
-        double last = 0, lastSave = 0, lastRemovalCheck = -999;
+        double last = 0, lastSave = 0, lastRemovalCheck = -999, lastSelfCheck = 0;
         while (true)
         {
             bool any;
@@ -101,6 +115,7 @@ class Limiter
                     now = n;
                     if (n - lastRemovalCheck > 30) { lastRemovalCheck = n; CheckRemovals(); }
                     Tick(gap);
+                    if (service && n - lastSelfCheck > SelfCheckEvery) { lastSelfCheck = n; SelfCheck(); }
                     if (AnyRunning() && n - lastSave > 10) { lastSave = n; SaveDays(); }
                 }
                 catch (Exception e) { Log("error: " + e.Message); }
@@ -460,23 +475,62 @@ class Limiter
     {
         Log("removing JobfulGamer");
         if (!service) Environment.Exit(0);
-        Notify("JobfulGamer has been removed from this PC, as you asked.");
+        // held until this process ends, and the guard task goes first, so the self-repair can't undo the removal
+        removing = Repair.Lock(0);
+        if (removing == null) { Log("setup or a repair is running, removing in a moment"); return; }
+        RunHidden("schtasks.exe", "/delete /tn " + Setup.GuardTask + " /f");
         foreach (AppRule a in cfg.Apps)
         {
             try { foreach (string exe in a.Exes) launchBlocked.Remove(exe); SetLaunchBlock(a, false); } catch { }
-            RunHidden("netsh.exe", "advfirewall firewall delete rule name=JobfulGamer-" + a.Id);
+            RunHidden("netsh.exe", "advfirewall firewall delete rule name=" + Setup.Name + "-" + a.Id);
         }
-        foreach (Process p in Process.GetProcessesByName("JobfulGamer"))
+        foreach (Process p in Process.GetProcessesByName(Setup.Name))
             using (p) if (p.Id != Process.GetCurrentProcess().Id) try { p.Kill(); } catch { }
-        RunHidden("schtasks.exe", "/delete /tn JobfulGamerGuard /f");
-        RunHidden("sc.exe", "delete JobfulGamer");
+        Notify("JobfulGamer has been removed from this PC, as you asked.");   // after the loop above, which would close it
+        RunHidden("sc.exe", "delete " + Setup.Name);
         try { Registry.LocalMachine.DeleteSubKeyTree(RegPath, false); } catch { }
-        try { using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true)) if (k != null) k.DeleteValue("JobfulGamer", false); } catch { }
+        try { using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true)) if (k != null) k.DeleteValue(Setup.Name, false); } catch { }
         try { Registry.LocalMachine.DeleteSubKeyTree(Setup.UninstallKey, false); } catch { }
         var psi = new ProcessStartInfo("cmd.exe", "/c ping -n 20 127.0.0.1 >nul & rmdir /s /q \"" + dir.TrimEnd('\\') + "\"");
         psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.WorkingDirectory = Environment.SystemDirectory;
         Process.Start(psi);
         Environment.Exit(0);
+    }
+
+    // ---- self-repair: only the 72-hour removal takes JobfulGamer off the PC (see Repair.cs)
+    void SelfCheck()
+    {
+        Mutex m = Repair.Lock(0);
+        if (m == null) return;   // setup is running
+        try
+        {
+            List<string> done = Repair.FixAround(exeCopy);
+            if (SaveMissingData()) done.Add("saved data");
+            string damage = Repair.ServiceDamage();
+            if (done.Count > 0) Log("self-repair: put back " + string.Join(", ", done.ToArray()));
+            if (damage != null) Log("self-repair: " + damage + ", creating it again");
+            if (done.Count == 0 && damage == null) return;
+            if (now - lastRepairMsg > 600)
+            {
+                lastRepairMsg = now;
+                Notify("Something tried to remove JobfulGamer, so it repaired itself. To really remove it, use Installed apps in Windows Settings.");
+            }
+            if (damage == null) return;
+            // Windows can't undo a deletion while the service runs, so a helper recreates it as soon as this process ends
+            SaveDays(); SaveState();
+            Process.Start(new ProcessStartInfo(Setup.Exe, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false, CreateNoWindow = true }).Dispose();
+        }
+        finally { Repair.Unlock(m); }
+        Environment.Exit(1);
+    }
+
+    bool SaveMissingData()
+    {
+        bool missing = false;
+        if (!File.Exists(PathOf("config.txt")) || RegGet("Config") == "") { missing = true; SaveConfig(); }
+        if (!File.Exists(PathOf("played.txt"))) { missing = true; SaveDays(); }
+        if (!File.Exists(PathOf("state.txt")) || RegGet("State") == "") { missing = true; SaveState(); }
+        return missing;
     }
 
     // ---- the pipe the window talks through
@@ -550,7 +604,7 @@ class Limiter
     static bool IsOurs(string debugger)
     {
         return debugger != null && debugger.Contains("--blocked")
-            && (debugger.IndexOf("JobfulGamer.exe", StringComparison.OrdinalIgnoreCase) >= 0 || debugger.IndexOf("GameWall.exe", StringComparison.OrdinalIgnoreCase) >= 0);
+            && (debugger.IndexOf("\\" + Setup.Name + ".exe", StringComparison.OrdinalIgnoreCase) >= 0 || debugger.IndexOf("GameWall.exe", StringComparison.OrdinalIgnoreCase) >= 0);
     }
 
     // After a crash or a removed app, a block may be left behind; clear every one of ours once at start.
@@ -573,7 +627,7 @@ class Limiter
         if (path == null) { Log("could not find the file of " + app.Name); return; }
         if (run.NetBlocked && run.NetPath == path) return;
         foreach (string way in new[] { "out", "in" })
-            RunHidden("netsh.exe", "advfirewall firewall add rule name=JobfulGamer-" + app.Id + " dir=" + way + " action=block enable=yes program=\"" + path + "\"");
+            RunHidden("netsh.exe", "advfirewall firewall add rule name=" + Setup.Name + "-" + app.Id + " dir=" + way + " action=block enable=yes program=\"" + path + "\"");
         run.NetBlocked = true; run.NetPath = path;
         Log("internet cut for " + path);
     }
@@ -581,22 +635,35 @@ class Limiter
     void ClearNetBlock(AppRule app, AppRun run)
     {
         if (!service || !run.NetBlocked) return;
-        RunHidden("netsh.exe", "advfirewall firewall delete rule name=JobfulGamer-" + app.Id);
+        RunHidden("netsh.exe", "advfirewall firewall delete rule name=" + Setup.Name + "-" + app.Id);
         run.NetBlocked = false; run.NetPath = null;
     }
 
     // ---- saving. Several copies are kept; the strictest one counts.
     void LoadConfig()
     {
-        try { cfg = Settings.Load(PathOf("config.txt")); }
-        catch (FileNotFoundException) { }
+        try
+        {
+            string text;
+            try { text = File.ReadAllText(PathOf("config.txt")); }
+            catch (FileNotFoundException)
+            {
+                // deleted while the wall runs: what is in memory counts. Deleted before it started: the copy in the registry does.
+                text = lastKey == null ? RegGet("Config") : "";
+                if (text == "") return;
+            }
+            cfg = Settings.Parse(text.Split('\n'));
+            RegSet("Config", text);
+        }
         catch (Exception e) { Log("config problem, keeping previous settings: " + e.Message); }
     }
 
     void SaveConfig()
     {
-        try { File.WriteAllText(PathOf("config.txt"), cfg.ToText()); }
+        string text = cfg.ToText();
+        try { File.WriteAllText(PathOf("config.txt"), text); }
         catch (Exception e) { Log("config save problem: " + e.Message); }
+        RegSet("Config", text);
     }
 
     string RegGet(string name)
@@ -702,6 +769,9 @@ class Limiter
     {
         Log("message: " + text);
         if (!service && Environment.GetEnvironmentVariable("JOBFULGAMER_QUIET") == "1") return;   // tests
+#if TESTCOPY
+        if (service) return;
+#endif
         text = text.Replace("\"", "'");
         try
         {

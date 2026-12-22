@@ -36,11 +36,13 @@ class Settings
         return null;
     }
 
-    public static Settings Load(string file)
+    public static Settings Load(string file) { return Parse(File.ReadAllLines(file)); }
+
+    public static Settings Parse(string[] lines)
     {
         var s = new Settings();
         AppRule cur = null;
-        foreach (string raw in File.ReadAllLines(file))
+        foreach (string raw in lines)
         {
             string line = raw.Trim();
             if (line == "" || line.StartsWith("#")) continue;
